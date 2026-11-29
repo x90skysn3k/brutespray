@@ -540,7 +540,7 @@ def validate(directory, fixtures, expected, json_output, tui):
             # retransmitted) shifts fixture accepts vs. client-visible
             # dials by at most a few under saturation load.
             require(abs(counts[key] - len(attempts[key])) <= RETRY_TOLERANCE,
-                    f"{key}: real TCP attempts {counts[key}] differ from session rows {len(attempts[key])}")
+                    f"{key}: real TCP attempts {counts[key]} differ from session rows {len(attempts[key])}")
         completed_total = completed_totals.get(key, 0)
         require(completed_total == len(attempts[key]), f"{key}: host_completed total_attempts {completed_total} differ from session rows {len(attempts[key])}")
         require(checkpoint["attempted_creds"].get(key) == len(first_pass), f"{key}: checkpoint attempt count differs from first-pass coverage")
