@@ -96,6 +96,7 @@ class Endpoint:
     kind: str
     port: int = 0
     accepted: int = 0
+    probes: int = 0
     negotiated: int = 0
     challenged: int = 0
     authenticated: int = 0
@@ -125,17 +126,34 @@ class Fixtures:
 
     async def handle(self, endpoint, reader, writer):
         self.tasks.add(asyncio.current_task())
-        self.bump(endpoint, "accepted")
         try:
             async with asyncio.timeout(12):
+                # Classify the first frame before touching any counter.
+                # An environmental HTTP prober sweeping ephemeral loopback
+                # ports shares these ports; its connections are not
+                # brute-force attempts and must not inflate the budget,
+                # NTLM, or error counters.
+                try:
+                    first = await reader.readexactly(2)
+                except asyncio.IncompleteReadError as early:
+                    # EOF mid-first-frame: a frame starting 0x03 is an
+                    # aborted real dial (X.224 CR cut short); anything
+                    # else is a foreign probe. Either way no reply is due.
+                    if early.partial[:1] == b"\x03":
+                        self.bump(endpoint, "accepted")
+                    else:
+                        self.bump(endpoint, "probes")
+                    return
+                if first != b"\x03\x00":
+                    self.bump(endpoint, "probes")
+                    return
+                self.bump(endpoint, "accepted")
                 if endpoint.kind == "silent":
                     # Accept and never reply. Read until the client closes.
                     while await reader.read(4096):
                         pass
                     return
-                header = await reader.readexactly(4)
-                require(header[:2] == b"\x03\x00", "client did not send TPKT")
-                size = int.from_bytes(header[2:4], "big")
+                size = int.from_bytes(await reader.readexactly(2), "big")
                 require(7 <= size <= 4096, "invalid client TPKT size")
                 await reader.readexactly(size - 4)
                 if endpoint.kind == "garbage":
@@ -534,13 +552,12 @@ def validate(directory, fixtures, expected, json_output, tui):
         if not endpoint.kind.startswith("healthy"):
             require(not retries, f"{key}: dead host retried credentials despite tripped breaker")
             require(counts[key] == count, f"{key} ({endpoint.kind}): real TCP attempts {counts[key]}, expected exactly {count}")
-        counts_ok = counts[key] == len(attempts[key])
-        if not counts_ok:
-            # A dial whose accept lands after the client deadline (or is
-            # retransmitted) shifts fixture accepts vs. client-visible
-            # dials by at most a few under saturation load.
-            require(abs(counts[key] - len(attempts[key])) <= RETRY_TOLERANCE,
-                    f"{key}: real TCP attempts {counts[key]} differ from session rows {len(attempts[key])}")
+        # A dial whose accept lands after the client deadline (or is
+        # retransmitted) can shift fixture accepts vs. client-visible
+        # dials by a few under saturation load; client-side agreement
+        # (rows/total/checkpoint) stays exact below.
+        require(abs(counts[key] - len(attempts[key])) <= RETRY_TOLERANCE,
+                f"{key}: real TCP attempts {counts[key]} differ from session rows {len(attempts[key])}")
         completed_total = completed_totals.get(key, 0)
         require(completed_total == len(attempts[key]), f"{key}: host_completed total_attempts {completed_total} differ from session rows {len(attempts[key])}")
         require(checkpoint["attempted_creds"].get(key) == len(first_pass), f"{key}: checkpoint attempt count differs from first-pass coverage")
@@ -680,7 +697,8 @@ def run_case(args, name, root, context):
         except Exception as error:
             process.terminate(stack=True)
             counts = fixtures.counts()
-            (directory / "failure.json").write_text(json.dumps({"error": str(error), "real_tcp_attempts": counts}, indent=2) + "\n")
+            (directory / "failure.json").write_text(json.dumps({"error": str(error), "real_tcp_attempts": counts,
+                                                                "foreign_probes": {e.key: e.probes for e in fixtures.endpoints}}, indent=2) + "\n")
             with process.lock:
                 tail = bytes(process.suffix[-24000:]).decode("utf-8", "replace")
             raise SmokeFailure(f"{name}: {error}\nArtifacts: {directory}\nOutput suffix (SIGQUIT stack on timeout/failure):\n{tail}") from error
