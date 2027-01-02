@@ -55,7 +55,7 @@ See [all examples](docs/examples.md) for more usage patterns.
 - **Embedded wordlists** — Layered manifest system compiled into the binary ([details](docs/wordlists.md))
 - **Summary reports** — JSON, CSV, Metasploit RC, NetExec scripts ([details](docs/output.md))
 - **Performance tuning** — Dynamic threading, circuit breaker, rate limiting ([details](docs/advanced.md#performance-tuning))
-- **YAML config files** — Per-engagement settings ([details](docs/usage.md#config-file))
+- **YAML config files** — Per-engagement settings ([details](docs/usage.md#yaml-config-file))
 
 ## How Brutespray Compares
 
